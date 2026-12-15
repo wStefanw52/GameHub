@@ -53,15 +53,13 @@ partial class Hub : Window
     static TextBox Input(string value="")=>Field(new TextBox{Text=value,MaxLength=80,CaretBrush=Brushes.White});
     public Hub(Store store)
     {
-        UseLayoutRounding=true;SnapsToDevicePixels=true;local=db=store;Title="GameHub   /   0.3";Width=1140;Height=740;MinWidth=960;MinHeight=640;
+        using(var stream=OpenIcon()){
+            var frames=new IconBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames;
+            Icon=frames.OrderByDescending(frame=>frame.PixelWidth).First();
+        }
+        UseLayoutRounding=true;SnapsToDevicePixels=true;local=db=store;Title="GameHub   /   0.4.3";Width=1140;Height=740;MinWidth=960;MinHeight=640;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Paint(Ink);FontFamily=new FontFamily("Segoe UI");
         pulse.Tick+=(_,_)=>Tick();
-        Closing+=(_,e)=>{
-            if(!running)return;
-            e.Cancel=true;
-            if(MessageBox.Show("Сохранить время и закрыть GameHub? Приложение продолжит работу.","GameHub",MessageBoxButton.YesNo)==MessageBoxResult.Yes)
-                Safe(()=>{Finish(false);e.Cancel=false;});
-        };
         Auth(db.First);
     }
     void Auth(bool register)

@@ -11,6 +11,8 @@ partial class Hub
     readonly Stopwatch clock=new();
     Game? active;
     Process? launched;
+    bool waitingSteam;
+    long nextSteamCheck;
     bool running=>active!=null;
     long saved,initial;
     long? missingAt;
@@ -54,7 +56,15 @@ partial class Hub
         if(active?.Id==g.Id){Finish(true);return;}
         if(running)throw new Exception("Сначала остановите учёт текущего сеанса.");
         Process? process=null;
-        if(g.Path!=""){
+        var appId=Steam.Id(g.Path);
+        if(appId!=0){
+            bool start=!Steam.Running(appId);
+            if(start){
+                using var steam=Process.Start(new ProcessStartInfo(g.Path){UseShellExecute=true});
+            }
+            waitingSteam=start;nextSteamCheck=1;
+        }
+        else if(g.Path!=""){
             if(!Path.GetExtension(g.Path).Equals(".exe",StringComparison.OrdinalIgnoreCase))throw new Exception("Выберите файл .exe в настройках карточки.");
             if(!Found(g.Path)){
                 if(!File.Exists(g.Path))throw new Exception("Файл не найден. Нажмите карандаш и выберите новый путь.");
@@ -79,7 +89,12 @@ partial class Hub
     }
     void UpdateTime(){
         if(active==null)return;
+        if(waitingSteam){
+            if(sessionLabel!=null)sessionLabel.Text="Запуск Steam";
+            return;
+        }
         string time=Clock(saved);
+        if(tray!=null)tray.Text="GameHub · Сеанс "+time;
         if(sessionLabel!=null)sessionLabel.Text=time;
         Title="GameHub   /   "+active.Title+"   ·   "+time;
         refreshTime?.Invoke(initial+saved);
@@ -89,7 +104,19 @@ partial class Hub
         try{
             long now=clock.ElapsedMilliseconds/1000;
             if(now<=saved)return;
-            if(active.Path!="" && launched is not {HasExited:false} && !Found(active.Path)){
+            uint id=Steam.Id(active.Path);
+            bool steamAlive=false;
+            if(id!=0){
+                if(now<nextSteamCheck)return;
+                nextSteamCheck=now+1;
+                steamAlive=Steam.Running(id);
+                if(waitingSteam){
+                    if(steamAlive){waitingSteam=false;clock.Restart();nextSteamCheck=1;ShowPage(page);}
+                    else if(now>=180){Finish(true);MessageBox.Show("Steam не подтвердил запуск игры. Проверьте клиент и повторите запуск из библиотеки.","GameHub");}
+                    return;
+                }
+            }
+            if(id!=0?!steamAlive:active.Path!="" && launched is not {HasExited:false} && !Found(active.Path)){
                 missingAt??=now;
                 // Allow a launcher to hand off without charging the waiting period.
                 if(now-missingAt>=5)Finish(true);
@@ -105,9 +132,11 @@ partial class Hub
     }
     void Finish(bool redraw){
         if(active==null)return;
-        SaveTime(missingAt??clock.ElapsedMilliseconds/1000);
+        if(!waitingSteam)SaveTime(missingAt??clock.ElapsedMilliseconds/1000);
+        waitingSteam=false;
         pulse.Stop();clock.Stop();launched?.Dispose();launched=null;
-        active=null;sessionLabel=null;refreshTime=null;Title="GameHub   /   0.3";
+        active=null;sessionLabel=null;refreshTime=null;Title="GameHub   /   0.4.3";
+        if(tray!=null)tray.Text="GameHub";
         if(redraw)ShowPage(page);
     }
 }

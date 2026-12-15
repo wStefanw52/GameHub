@@ -12,13 +12,17 @@ static class Program
         bool test=args.Length==1&&args[0]=="--test";
         try{
             var app=new Application();
-            if(test){Test();return 0;}
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/GameHub;component/Theme.xaml")});
+            if(test){Test();Hub.TestTray(app);File.WriteAllText("test-result.txt","PASS");return 0;}
             var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GameHub-Practice");
             Directory.CreateDirectory(folder);
+            using var wake=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\GameHubPractice.Show");
             using var mutex=new System.Threading.Mutex(true,"Local\\GameHubPractice",out var first);
-            if(!first){MessageBox.Show("GameHub уже открыт.");return 0;}
+            if(!first){wake.Set();return 0;}
             using var db=new Store(Path.Combine(folder,"library.sqlite"));
-            app.Run(new Hub(db));return 0;
+            var hub=new Hub(db);
+            hub.EnableTray(app,wake);
+            app.Run(hub);return 0;
         }catch(Exception e){
             if(test)File.WriteAllText("test-error.txt",e.ToString());else MessageBox.Show(e.Message,"GameHub");
             return 1;
@@ -44,7 +48,6 @@ static class Program
         File.Delete(path);
         using var sample=new Store(":memory:");
         var ui=new Hub(sample);ui.RenderTests();
-        File.WriteAllText("test-result.txt","PASS");
     }
 }
 partial class Hub{
@@ -66,7 +69,9 @@ partial class Hub{
         var exe=Environment.ProcessPath!;
         if(IconReader.Read(exe)==null)throw new Exception("Icon");
         if(!Matches(@"C:\Discord\app-1\Discord.exe",@"C:\Discord\app-2\Discord.exe"))throw new Exception("Discord");
-        db.Add("Probe",exe,"Test");
+        var discord=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Discord","Discord.exe");
+        if(File.Exists(discord))db.Add("Discord",discord,"Общение");
+        db.Add("GameHub",exe,"Приложение");
         var probe=db.Games()[0];
         using var child=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,"--timer-test-child"){UseShellExecute=false})!;
         ShowPage(0);
@@ -77,6 +82,27 @@ partial class Hub{
         System.Threading.Thread.Sleep(1100);Tick();
         System.Threading.Thread.Sleep(5100);Tick();
         if(running||db.Games()[0].Seconds is <1 or >6)throw new Exception("Auto stop");
+        var picker=SteamDialog();
+        var layout=picker.Content;picker.Content=null;
+        Content=new System.Windows.Controls.Border{Background=Paint(Ink),Child=(FrameworkElement)layout};Render("picker");
+        var sampleList=Stack();
+        for(int i=0;i<12;i++)sampleList.Children.Add(new System.Windows.Controls.CheckBox{
+            Content="GameHub "+(i+1),Height=36,IsChecked=i%2==0,IsEnabled=i!=2});
+        var scroll=new System.Windows.Controls.ScrollViewer{Height=168,Content=sampleList,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto};
+        var tip=new System.Windows.Controls.ToolTip{Content="Поиск по названию",HorizontalAlignment=HorizontalAlignment.Left};
+        Content=new System.Windows.Controls.Border{Background=Paint(Ink),Padding=new Thickness(24),Child=scroll};
+        Render("theme");tip.Style=(Style)Application.Current.FindResource(typeof(System.Windows.Controls.ToolTip));tip.ApplyTemplate();if(tip.Template==null)throw new Exception("Tooltip template");scroll.PageDown();scroll.UpdateLayout();
+        if(scroll.VerticalOffset<=0)throw new Exception("Scrolling failed");
+        var found=Steam.Scan(Steam.Root);
+        if(Steam.Id("steam://rungameid/123 extra")!=0||Steam.Id("steam://rungameid/123")!=123)throw new Exception("Invalid Steam URI");
+        foreach(var entry in found){
+            if(entry.Exists(db.Games()))throw new Exception("Duplicate Steam ID");
+            db.Add(entry.Name,entry.Link,"Steam");
+            if(!entry.Exists(db.Games()))throw new Exception("Steam import");
+        }
+        File.WriteAllText("steam-test.txt","Found "+found.Length+" / banners "+System.Linq.Enumerable.Count(found,e=>Steam.Cover(e.Id)!=null));
+        ShowPage(0);Render("steam");
         db.Dispose();
     }
 }
+

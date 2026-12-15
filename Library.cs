@@ -19,18 +19,18 @@ partial class Hub
         var games=db.Games().Where(g=>page==0||g.Star).ToList();
         var search=Input(query);search.ToolTip="Поиск по названию или категории";
         search.Padding=new Thickness(28,0,4,0);search.Height=36;
-        var field=new Grid{Width=216};
-        var hint=T("Название или категория",13,Quiet);hint.Margin=new Thickness(36,0,0,0);hint.IsHitTestVisible=false;
+        var field=new Grid{Width=184};
+        var hint=T("Поиск игр",13,Quiet);hint.Margin=new Thickness(36,0,0,0);hint.IsHitTestVisible=false;
         var lens=Mark("search",Quiet);lens.Margin=new Thickness(12,0,0,0);lens.HorizontalAlignment=HorizontalAlignment.Left;lens.IsHitTestVisible=false;
         field.Children.Add(search);field.Children.Add(lens);field.Children.Add(hint);
         hint.Visibility=query.Length>0?Visibility.Hidden:Visibility.Visible;
         if(games.Count==0)field.Visibility=Visibility.Collapsed;
         var header=Row(T(page==0?"Библиотека":"Избранное",28,White,true),Gap(12),T(games.Count.ToString(),16,Quiet));
-        body.Children.Add(Split(header,Row(field,Gap(12),ActionButton("add","Добавить игру",AddGame,White,Ink))));
+        body.Children.Add(Split(header,Row(field,Gap(8),Btn("Steam",ImportSteam),Gap(8),ActionButton("add","Добавить игру",AddGame,White,Ink))));
         body.Children.Add(Gap(24));
         if(games.Count==0){
             var empty=Stack(T(page==0?"Первая игра":"Здесь появятся любимые игры",22,"#FFFFFF",true),Gap(),
-                T(page==0?"Нажмите «Добавить игру» и выберите файл .exe на компьютере.":"Нажмите звезду на обложке игры.",15,Quiet));
+                T(page==0?"Выберите «Steam» для импорта или «Добавить игру» для файла .exe.":"Нажмите звезду на обложке игры.",15,Quiet));
             body.Children.Add(Box(empty));return;
         }
         var wrap=new WrapPanel{Margin=new Thickness(0,0,-16,-16)};body.Children.Add(wrap);
@@ -47,15 +47,31 @@ partial class Hub
         search.TextChanged+=(_,_)=>Filter();Filter();
     }
     Border Card(Game g){
-        var cover=new Border{Height=148,CornerRadius=new CornerRadius(12,12,0,0),
-            Background=new ImageBrush(g.Cover==null?Art.Poster(g.Title,g.Id):Decode(g.Cover)){Stretch=Stretch.UniformToFill}};
+        var overlay=new Grid();
+        var cover=new Border{Child=overlay,Height=148,CornerRadius=new CornerRadius(12,12,0,0),Background=Paint("#292C30")};
+        var iconPath=g.Path;
+        if(DiscordRoot(g.Path) is string root &&
+           (Path.GetFileName(g.Path).Equals("Update.exe",StringComparison.OrdinalIgnoreCase)||!File.Exists(g.Path))){
+            var main=Path.Combine(root,Path.GetFileName(root)+".exe");
+            if(File.Exists(main))iconPath=main;
+        }
+        var steamId=Steam.Id(g.Path);
+        var icon=steamId==0?IconReader.Read(iconPath,g.Cover==null?128:32):null;
+        ImageSource? art=g.Path==""?Art.Poster(g.Title,g.Id):null;
+        var bytes=g.Cover??Steam.Cover(steamId);
+        if(bytes!=null){
+            try{art=Decode(bytes);}
+            catch(Exception e)when(e is IOException or NotSupportedException or ArgumentException or FormatException){}
+        }
+        if(art==null)AppBanner(cover,overlay,icon,g.Title);
+        else cover.Background=new ImageBrush(art){Stretch=Stretch.UniformToFill};
         var star=ActionButton("star","",()=>{db.Toggle(g.Id);ShowPage(page);},"#DC121416",White,g.Star);
         star.ToolTip=g.Star?"Убрать из избранного":"В избранное";
         star.HorizontalAlignment=HorizontalAlignment.Right;star.VerticalAlignment=VerticalAlignment.Top;
-        star.Margin=new Thickness(12);var overlay=new Grid();overlay.Children.Add(star);cover.Child=overlay;
+        star.Margin=new Thickness(12);overlay.Children.Add(star);
         bool live=active?.Id==g.Id;
         if(live){
-            var tag=Box(T("Запущено",13,Mint,true),"#EE121416",8);tag.CornerRadius=new CornerRadius(8);
+            var tag=Box(T(waitingSteam?"Запуск Steam":"Запущено",13,Mint,true),"#EE121416",8);tag.CornerRadius=new CornerRadius(8);
             tag.HorizontalAlignment=HorizontalAlignment.Left;tag.VerticalAlignment=VerticalAlignment.Top;tag.Margin=new Thickness(12);
             overlay.Children.Add(tag);
         }
@@ -71,7 +87,7 @@ partial class Hub
         var name=T(g.Title,18,White,true);name.TextWrapping=TextWrapping.NoWrap;name.TextTrimming=TextTrimming.CharacterEllipsis;name.ToolTip=g.Title;
         var category=T(g.Category,13,Quiet);category.TextWrapping=TextWrapping.NoWrap;category.TextTrimming=TextTrimming.CharacterEllipsis;
         var header=new DockPanel();
-        if(IconReader.Read(g.Path) is ImageSource icon)
+        if(icon!=null && art!=null)
             header.Children.Add(new Image{Source=icon,Width=32,Height=32,Margin=new Thickness(0,0,12,0)});
         header.Children.Add(Split(Stack(name,category),Row(Gap(8),Stack(T("Всего",12,Quiet),Gap(4),time))));
         var details=Stack(header,Gap(12),Split(play,Row(Gap(8),edit,remove)));
@@ -87,15 +103,16 @@ partial class Hub
         var filePath=T(path,13,Quiet);
         var win=new Window{Owner=this,Width=450,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Title=game==null?"Добавить игру":"Изменить карточку",Background=Paint(Ink),ResizeMode=ResizeMode.NoResize};
-        var note=T(cover==null?"Стандартная обложка GameHub":"Своя обложка",13,Quiet);
+        string AutoCover()=>Steam.Id(path)>0?"Обложка Steam":path==""?"Демо-обложка":"Баннер из значка и названия приложения";
+        var note=T(cover==null?AutoCover():"Своя обложка",13,Quiet);
         var form=Stack(T("Название"),Gap(8),title,Gap(),T("Категория"),Gap(8),category,Gap(),
             Btn("Выбрать обложку",()=>{
                 var file=new OpenFileDialog{Filter="Изображение|*.png;*.jpg;*.jpeg"};
                 if(file.ShowDialog(win)!=true)return;
                 if(new FileInfo(file.FileName).Length>8000000)throw new Exception("Выберите изображение до 8 МБ.");
                 var data=File.ReadAllBytes(file.FileName);Decode(data);cover=data;note.Text=file.SafeFileName;
-            }),Gap(8),note,Gap(8),Btn("Сбросить обложку",()=>{cover=null;note.Text="Стандартная обложка GameHub";},Ink,Quiet),
-            Gap(),filePath,Gap(8),Btn("Выбрать другой .exe",()=>{if(exe.ShowDialog(win)==true)filePath.Text=path=exe.FileName;}),Gap(),
+            }),Gap(8),note,Gap(8),Btn("Сбросить обложку",()=>{cover=null;note.Text=AutoCover();},Ink,Quiet),
+            Gap(),filePath,Gap(8),Btn("Выбрать другой .exe",()=>{if(exe.ShowDialog(win)==true){filePath.Text=path=exe.FileName;if(cover==null)note.Text=AutoCover();}}),Gap(),
             Btn(game==null?"Добавить":"Сохранить",()=>{
                 string cat=string.IsNullOrWhiteSpace(category.Text)?"Без категории":category.Text;
                 if(game==null)db.Add(title.Text,path,cat,cover);
