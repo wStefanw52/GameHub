@@ -1,0 +1,44 @@
+name: GameHub 0.4.3 demo
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-0.4.3.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 93620417ced3113e6503ec508347a884cf9c0398
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish GameHub.csproj -c Release -o release
+      - name: Test release and create notes
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\release\GameHub.exe -ArgumentList '--test' -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Get-Content test-result.txt) -ne 'PASS') {
+            Get-Content test-error.txt -ErrorAction SilentlyContinue
+            throw 'Tests failed'
+          }
+          $hash = (Get-FileHash release/GameHub.exe).Hash
+          @"
+          Демоверсия для Windows x64. Скачайте GameHub.exe и нажмите «Открыть деморежим». Регистрация для показа не нужна.
+
+          - Импорт игр из Steam и обложки приложений
+          - Учёт времени в фоне и сворачивание в системный трей
+          - Тёмное меню, полоса прокрутки и флажки
+
+          Перед обновлением выйдите из старой версии через меню в трее.
+
+          SHA-256 — $hash
+          "@ | Set-Content notes.md -Encoding utf8
+      - name: Publish demo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v0.4.3 release/GameHub.exe --target 93620417ced3113e6503ec508347a884cf9c0398 --prerelease --title "GameHub 0.4.3 — Демо" --notes-file notes.md
