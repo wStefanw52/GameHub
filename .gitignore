@@ -1,0 +1,12 @@
+bin/
+obj/
+*.sqlite*
+*.exe
+*.user
+
+checks/
+release/
+.env*
+*.db*
+*.bak
+.vs/
