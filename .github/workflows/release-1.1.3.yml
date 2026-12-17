@@ -1,0 +1,57 @@
+name: GameHub 1.1.3 Windows x64
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1.1.3.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build Windows x64
+        run: dotnet publish src/GameHub.csproj -c Release -o release
+      - name: Test GameHub and prepare release notes
+        shell: pwsh
+        run: |
+          $exe = Get-Item release/GameHub.exe
+          if ($exe.VersionInfo.FileVersion -ne '1.1.3.0') { throw 'Unexpected version' }
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--test' -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Get-Content test-result.txt) -ne 'PASS') {
+            Get-Content test-error.txt -ErrorAction SilentlyContinue
+            throw 'Tests failed'
+          }
+          $hash = (Get-FileHash $exe.FullName).Hash
+          @"
+          GameHub 1.1.3 для Windows x64
+
+          Скачайте GameHub.exe из раздела Assets. Если предыдущая версия работает, сначала выберите «Выйти из GameHub» в меню значка возле часов. Установка .NET отдельно не требуется.
+
+          - Библиотека игр, импорт из Steam, коллекции и избранное
+          - Параллельные сеансы, история запусков и календарь активности за 26 недель
+          - Профиль игрока, 21 достижение и витрина медалей
+          - Управление пользователями, экспорт в Excel и резервные копии
+          - Всплывающие сообщения сохранены, отдельный раздел уведомлений убран
+
+          При первом запуске создайте профиль. Первый пользователь получает права администратора.
+
+          SHA-256 GameHub.exe — $hash
+          "@ | Set-Content notes.md -Encoding utf8
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create v1.1.3 release/GameHub.exe --target $env:GITHUB_SHA --latest --title "GameHub 1.1.3 — Windows x64" --notes-file notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+          $release = gh release view v1.1.3 --json assets,isDraft,isPrerelease,url | ConvertFrom-Json
+          $asset = $release.assets | Where-Object name -eq 'GameHub.exe'
+          if ($release.isDraft -or $release.isPrerelease -or $asset.size -ne (Get-Item release/GameHub.exe).Length) { throw 'Release verification failed' }
+          $release.url
