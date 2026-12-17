@@ -289,6 +289,29 @@ partial class Hub{
         if(!BelongsToSession(steamSession,@"C:\Games\Test\Game.exe")||
             BelongsToSession(steamSession,@"C:\Games\Test2\Game.exe")||
             BelongsToSession(steamSession,@"C:\Games\Test\steam.exe"))throw new Exception("Steam isolation");
+        var tracked=TrackedIds(730,new StringReader("AppID 730 adding PID 1 as a tracked process\nAppID 730 no longer tracking PID 1\nAppID 730 adding PID 2 as a tracked process\nAppID 7300 adding PID 9"));
+        if(!tracked.SetEquals(new[]{2}))throw new Exception("Steam PID handoff");
+        if(prefix==""){
+            var sandbox=Directory.CreateTempSubdirectory("GameHub-Steam-");
+            var bin=Directory.CreateDirectory(Path.Combine(sandbox.FullName,"game","bin","win64"));
+            var probeFiles=new[]{"game-test.exe","helper-test.exe","steam.exe"}.Select(n=>Path.Combine(bin.FullName,n)).ToArray();
+            var children=new System.Collections.Generic.List<System.Diagnostics.Process>();
+            try{
+                foreach(var file in probeFiles)File.Copy(exe,file);
+                foreach(var file in probeFiles)children.Add(System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file,"--close-test-child"){UseShellExecute=false})!);
+                steamSession.SteamFolder=sandbox.FullName+Path.DirectorySeparatorChar;
+                if(!System.Threading.SpinWait.SpinUntil(()=>GameImages(steamSession).Count==2,5000))throw new Exception("Steam path discovery");
+                if(!TerminateSession(steamSession)||children[2].HasExited||children.Take(2).Any(p=>!p.WaitForExit(2000)||p.ExitCode==0))
+                    throw new Exception("Steam game processes and client isolation");
+            }finally{
+                foreach(var childProcess in children){
+                    if(!childProcess.HasExited)childProcess.Kill();
+                    childProcess.WaitForExit();childProcess.Dispose();
+                }
+                foreach(var file in probeFiles)File.Delete(file);
+                bin.Delete();bin.Parent!.Delete();bin.Parent!.Parent!.Delete();sandbox.Delete();
+            }
+        }
         if(prefix==""){
             var dir=Directory.CreateTempSubdirectory("GameHub-close-");
             var copy=Path.Combine(dir.FullName,"TrayProbe.exe");

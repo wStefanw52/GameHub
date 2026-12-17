@@ -104,6 +104,7 @@ partial class Hub
     }
     void Begin(Game g,Process? process,bool waiting=false){
         var s=new Session(g,process,waiting);
+        if(Steam.Id(g.Path)!=0)s.SteamFolder=SteamDirectory(Steam.Id(g.Path));
         if(!waiting)StartTracking(s);
         sessions.Add(g.Id,s);
         pulse.Start();ShowPage(page);
@@ -145,11 +146,11 @@ partial class Hub
                 s.NextCheck=(now/1000+1)*1000;
                 var id=Steam.Id(s.Game.Path);
                 if(s.Waiting){
-                    if(Steam.Running(id)){StartTracking(s);redraw=true;}
+                    if(Steam.Running(id)||HasSteamGame(s)){StartTracking(s);redraw=true;}
                     else if(now>=180000){Stop(s);Notify("Steam не подтвердил запуск",s.Game.Title);redraw=true;}
                     continue;
                 }
-                bool alive=id!=0?Steam.Running(id):s.Game.Path==""||s.Process is {HasExited:false}||Found(s.Game.Path);
+                bool alive=id!=0?(Steam.Running(id)||HasSteamGame(s)):s.Game.Path==""||s.Process is {HasExited:false}||Found(s.Game.Path);
                 if(!alive){
                     s.Missing??=EndTime(s,now);
                     if(now-s.Missing>=5000){Stop(s);redraw=true;}
@@ -183,7 +184,7 @@ partial class Hub
         foreach(var s in selected){
             if(!sessions.TryGetValue(s.Game.Id,out var current)||current!=s)continue;
             bool closed=true;
-            if(!s.Waiting&&s.Game.Path!=""){
+            if(s.Game.Path!=""&&(!s.Waiting||Steam.Id(s.Game.Path)!=0)){
                 try{closed=TerminateSession(s);}
                 catch(Exception e)when(e is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException){
                     closed=false;
@@ -193,17 +194,16 @@ partial class Hub
             if(!closed)failed.Add(s.Game.Title);
         }
         SessionsChanged();
-        if(failed.Count>0)Notify("Учёт остановлен. Проверьте закрытие приложений",string.Join(", ",failed));
+        if(failed.Count>0){
+            var titles=string.Join(", ",failed);
+            if(IsVisible)Toast("Не удалось подтвердить закрытие   ·   "+titles);
+            else Notify("Проверьте закрытие приложений",titles);
+        }
     }
     static bool TerminateSession(Session s){
         var path=s.Game.Path;
         uint app=Steam.Id(path);
-        if(app!=0){
-            if(!Steam.Running(app))return true;
-            var folder=Steam.Scan(Steam.Root).FirstOrDefault(entry=>entry.Id==app)?.Folder;
-            if(folder==null)return false;
-            s.SteamFolder=Path.GetFullPath(folder)+Path.DirectorySeparatorChar;
-        }
+        if(app!=0)return CloseSteamGame(s,app);
         // Never enumerate other instances of the launcher or its shared test host.
         if(path.Equals(Environment.ProcessPath,StringComparison.OrdinalIgnoreCase)){
             if(s.Process is not {HasExited:false} child||child.Id==Environment.ProcessId)return false;
@@ -236,12 +236,12 @@ partial class Hub
     static bool BelongsToSession(Session s,string file){
         if(Steam.Id(s.Game.Path)==0)return Matches(s.Game.Path,file);
         return s.SteamFolder!=null&&file.StartsWith(s.SteamFolder,StringComparison.OrdinalIgnoreCase)
-            && !Path.GetFileName(file).Equals("steam.exe",StringComparison.OrdinalIgnoreCase);
+            && !SteamClientFile(file);
     }
     // Hold handles during selection so a recycled PID cannot target a different app.
     static List<(Process process,string file)> Remaining(Session s){
         var result=new List<(Process,string)>();
-        var processes=Steam.Id(s.Game.Path)!=0?Process.GetProcesses():Process.GetProcessesByName(
+        var processes=Process.GetProcessesByName(
             Path.GetFileName(DiscordRoot(s.Game.Path))??Path.GetFileNameWithoutExtension(s.Game.Path));
         foreach(var p in processes){
             bool keep=false;
