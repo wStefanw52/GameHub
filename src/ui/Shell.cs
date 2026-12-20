@@ -15,7 +15,26 @@ partial class Hub
     Action? rotate;
     Border? toast;
     string lastNotice="";
+    bool fullScreen;
+    WindowState priorState;
+    Border? titleBar;
+    void FullScreen(bool on){
+        if(fullScreen==on)return;
+        fullScreen=on;
+        if(on)priorState=WindowState;
+        WindowState=WindowState.Normal;
+        WindowStyle=on?WindowStyle.None:WindowStyle.SingleBorderWindow;
+        ResizeMode=on?ResizeMode.NoResize:ResizeMode.CanResize;
+        if(titleBar!=null)titleBar.Visibility=on?Visibility.Collapsed:Visibility.Visible;
+        WindowState=on?WindowState.Maximized:priorState;
+        if(on)Toast("Полный экран   ·   Esc или F11 для выхода");
+    }
     void InitShell(){
+        PreviewKeyDown+=(_,e)=>{
+            if(!e.IsRepeat&&(e.Key==System.Windows.Input.Key.F11||fullScreen&&e.Key==System.Windows.Input.Key.Escape)){
+                e.Handled=true;FullScreen(!fullScreen);
+            }
+        };
         WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=36,ResizeBorderThickness=new Thickness(6),
             GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false,CornerRadius=new CornerRadius(0)});
         StateChanged+=(_,_)=>UpdateWindowButton();
@@ -53,6 +72,7 @@ partial class Hub
         WindowChrome.SetIsHitTestVisibleInChrome(buttons,true);
         var logo=Row(Gap(16),Mark("pad",Mint,20),Gap(8),T("GameHub",14,White,true),Gap(12),T(VersionLabel,12,Quiet));
         var title=new Border{Child=Split(logo,buttons),Height=36,Background=Paint(Rail)};
+        titleBar=title;if(fullScreen)title.Visibility=Visibility.Collapsed;
         DockPanel.SetDock(title,Dock.Top);host.Children.Add(title);
         var layer=new Grid();
         layer.Children.Add(screen);

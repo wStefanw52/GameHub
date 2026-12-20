@@ -52,6 +52,7 @@ partial class Hub
         var total=Digits(game.Seconds,20,Mint);
         Metrics(("Всего в игре",total),("Запусков",T(db.Starts(game.Id).ToString(),20,White,true)),
             ("Последний запуск",T(game.Last==0?"—":DateTimeOffset.FromUnixTimeMilliseconds(game.Last).LocalDateTime.ToString("dd.MM.yy   HH:mm"),16,White,true)));
+        Score(game);
         string description=db.Description(game.Id);
         void Edit(){
             var window=Dialog("Описание игры",game.Title,"Сохранить");

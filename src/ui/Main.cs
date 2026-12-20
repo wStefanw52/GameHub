@@ -79,17 +79,27 @@ partial class Hub : Window
         ClearWallpaper();sideScroll=null;
         carousel.Stop();rotate=null;lastNotice="";sessionHeading=null;timers.Clear();counters.Clear();refreshStats=null;renderSessions=null;
         var art=new Grid{Background=new ImageBrush(Art.Landscape(0,true)){Stretch=Stretch.UniformToFill}};
-        var logo=Stack(Brand());logo.Margin=new Thickness(40);art.Children.Add(logo);
+        var logo=Stack(Brand());logo.Margin=new Thickness(36);art.Children.Add(logo);
+        var caption=Stack(T("Игры на этом ПК",28,White,true),Gap(8),T("Библиотека, время в играх и достижения",15,White));
+        caption.VerticalAlignment=VerticalAlignment.Bottom;caption.Margin=new Thickness(36);
+        art.Children.Add(caption);
         var name=Input();var pass=Field(new PasswordBox{MaxLength=128,CaretBrush=Brushes.White});
         var remember=new CheckBox{Content="Запомнить меня на этом компьютере",Foreground=Paint(Quiet),Height=28};
-        var go=Btn(register?"Создать профиль":"Войти",()=>{db.Enter(name.Text,pass.Password,register);if(remember.IsChecked==true)db.Remember();else db.Forget();ShowPage(5);},Mint,Ink);
+        var error=T("",13,"#FFAF99");error.Visibility=Visibility.Collapsed;
+        var repeat=ProfilePassword();
+        var go=Btn(register?"Создать профиль":"Войти",()=>{
+            try{
+                if(register&&repeat.Password!=pass.Password)throw new Exception("Пароли не совпадают");
+                db.Enter(name.Text,pass.Password,register);
+            }catch(Exception e){error.Text=e.Message;error.Visibility=Visibility.Visible;return;}
+            if(remember.IsChecked==true)db.Remember();else db.Forget();ShowPage(5);},Mint,Ink);
         go.IsDefault=true;
-        var form=Stack(T(register?"Новый профиль":"Вход в GameHub",28,White,true),Gap(8),
+        var form=Stack(Mark("pad",Mint,36),Gap(16),T(register?"Новый профиль":"Вход в GameHub",28,White,true),Gap(8),
             T(db.First?"Первый профиль получит права администратора":register?"Новый профиль получит роль пользователя":"Откройте свою библиотеку игр",14,Quiet),
-            Gap(24),T("Имя пользователя"),Gap(8),name,Gap(),T(register?"Пароль · от 8 символов":"Пароль"),Gap(8),pass,Gap(12),remember,Gap(12),go,Gap(8));
+            Gap(24),T("Имя пользователя"),Gap(8),name,Gap(),T(register?"Пароль · от 8 символов":"Пароль"),Gap(8),pass,register?Stack(Gap(12),T("Повторите пароль"),Gap(8),repeat):Stack(),Gap(12),remember,error,Gap(12),go,Gap(8));
         if(!db.First)form.Children.Add(Btn(register?"Уже есть профиль? Войти":"Создать профиль",()=>Auth(!register),Ink,Quiet));
         form.Width=340;form.VerticalAlignment=VerticalAlignment.Center;
-        var right=new Border{Child=form,Width=460};
+        var right=new Border{Child=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalContentAlignment=VerticalAlignment.Center},Width=460,Padding=new Thickness(0,20,0,20)};
         Present(new Border{Child=Split(art,right),Background=Paint(Ink)});
     }
     Action? renderSessions;

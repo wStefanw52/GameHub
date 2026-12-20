@@ -64,18 +64,26 @@ partial class Hub
         string[] labels=["Мята","Небо","Сирень","Персик"];
         for(int i=0;i<palette.Length;i++){
             string color=palette[i];
-            colors.Children.Add(Btn((Mint==color?"✓  ":"")+labels[i],()=>{
+            var swatch=Btn("",()=>{
                 db.SetPreference("accent",color);LoadSettings();ShowPage(7);
-            },Mint==color?color:Raised,Mint==color?Ink:color));
+            },Mint==color?Raised:Panel);
+            swatch.Content=Row(new Border{Background=Paint(color),Width=16,Height=16,CornerRadius=new CornerRadius(8)},Gap(8),T(labels[i]+(Mint==color?"  ✓":""),14,White,true));
+            colors.Children.Add(swatch);
             colors.Children.Add(Gap(12));
         }
         body.Children.Add(Box(Stack(T("Цвет интерфейса",18,White,true),Gap(),colors)));
         body.Children.Add(Gap());
-        var options=Stack(T("На этом компьютере",18,White,true),Gap(8));
+        var options=Stack(T("Запуск и поведение",18,White,true),Gap(8),Split(T("Полный экран",16,White,true),Btn("F11",()=>FullScreen(!fullScreen))));
         void Toggle(string name,string hint,bool enabled,Action<bool> apply){
             var button=Btn(enabled?"Включено":"Выключено",()=>{apply(!enabled);LoadSettings();ShowPage(7);},enabled?Mint:Raised,enabled?Ink:White);
+            button.Background=Paint(Panel);
+            button.Content=Row(T(enabled?"Вкл":"Выкл",13,enabled?Mint:Quiet),Gap(12),
+                new Border{Width=40,Height=22,CornerRadius=new CornerRadius(11),Background=Paint(enabled?Mint:Raised),Padding=new Thickness(3),
+                    Child=new Border{Width=16,Height=16,HorizontalAlignment=enabled?HorizontalAlignment.Right:HorizontalAlignment.Left,CornerRadius=new CornerRadius(8),Background=Paint(enabled?Ink:Quiet)}});
+            System.Windows.Automation.AutomationProperties.SetName(button,name+(enabled?" включено":" выключено"));
             button.Width=116;
-            options.Children.Add(Gap(20));options.Children.Add(Split(Stack(T(name,16,White,true),Gap(4),T(hint,13,Quiet)),button));
+            options.Children.Add(new Border{Height=1,Background=Paint(Raised),Margin=new Thickness(0,12,0,0)});
+            options.Children.Add(Gap(12));options.Children.Add(Split(Stack(T(name,16,White,true),Gap(4),T(hint,13,Quiet)),button));
         }
         try{
         using var key=Registry.CurrentUser.OpenSubKey(RunKey);

@@ -62,6 +62,13 @@ static class Program
             db.ClearHistory(Array.Empty<long>());
             db.Enter("Admin",pass,false);
             Check(db.Visits(history:true).Count==1);
+            db.Info(1,"Аркада",5);db.ShelfArt(shelf,new byte[]{1,2});
+            Check(db.RegisteredSince(DateTime.Today)==3&&db.LastLogin(1)!="нет данных");
+            db.Trash(1);
+            Check(db.Games().Count==0&&db.Games(true).Count==1&&db.GameCount()==0&&db.Visits().Count==0&&db.Starts()==0);
+            db.Enter("Second",pass,false);Check(db.Games(true).Count==0&&db.ShelfArt(shelf)==null);
+            db.Enter("Admin",pass,false);db.Recover(1);
+            Check(db.Games().Single().Seconds==63&&db.Visits().Count==1&&db.Info(1)==("Аркада",5)&&db.Members(shelf).Contains(1));
             db.ClearHistory(Array.Empty<long>());
             Check(db.Visits(history:true).Count==0&&db.Games().Single().Seconds==63);
             db.Backup(path);
@@ -174,6 +181,8 @@ partial class Hub{
             using var file=File.Create(name+".png");encoder.Save(file);
         }
         Render("start");
+        Auth(false);Render("login",960,604);
+        Auth(true);Render("register",960,604);
         var dialog=Dialog("Запустить игру?",@"D:\Games\Example\Game.exe","Запустить");
         var panel=(FrameworkElement)dialog.Content;dialog.Content=null;
         panel.Width=428;panel.VerticalAlignment=VerticalAlignment.Center;
@@ -223,6 +232,40 @@ partial class Hub{
         if(!HasText("GameHub собирает игры и приложения с компьютера и из Steam в одной библиотеке. Он учитывает активные сеансы и время игры, а прогресс достижений показывает на главной и в профиле."))
             throw new Exception("About copy");
         ShowPage(0);Render("library");
+        Click("Крупные карточки");Render("compact",960,640);
+        Click("Мелкие карточки");Render("large");
+        FullScreen(true);
+        if(!fullScreen||titleBar?.Visibility!=Visibility.Collapsed)throw new Exception("Fullscreen");
+        FullScreen(false);
+        if(fullScreen||titleBar?.Visibility!=Visibility.Visible)throw new Exception("Restore window");
+        var oldCards=db.Games();
+        var card=oldCards[0];
+        db.Info(card.Id,"Тестовый жанр",4);
+        ShowPage(0);Render("genre-set");
+        var genreButton=Find<System.Windows.Controls.Button>(body).First(b=>b.ToolTip as string=="Все жанры");
+        if(genreButton.Content==null)throw new Exception("Genre filter");
+        foreach(var label in new[]{"Все жанры","Все платформы","Все категории"}){
+            var selector=Find<System.Windows.Controls.Button>(body).Single(b=>b.ToolTip as string==label);
+            var menu=(System.Windows.Controls.ContextMenu)selector.Tag;
+            menu.IsOpen=true;
+            try{
+                menu.UpdateLayout();
+                if(menu.ActualWidth<150||!Find<System.Windows.Controls.TextBlock>(menu).Any(t=>t.Text==label))
+                    throw new Exception("Dropdown layout: "+label);
+                var pixels=new RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth),(int)Math.Ceiling(menu.ActualHeight),96,96,PixelFormats.Pbgra32);
+                pixels.Render(menu);
+                var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(pixels));
+                using var output=File.Create("dropdown-"+label+".png");png.Save(output);
+            }finally{menu.IsOpen=false;}
+        }
+        var genres=(System.Windows.Controls.ContextMenu)genreButton.Tag;
+        ((System.Windows.Controls.MenuItem)genres.Items[1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        Render("filtered",960,640);
+        if(Find<System.Windows.Controls.Border>(body).Count(b=>b.ContextMenu!=null)!=1)throw new Exception("Genre selection");
+        ShowPage(0);Render("clear-filter");
+        db.Info(card.Id,"",0);
+        if(!Find<System.Windows.Controls.Border>(body).Any(b=>b.ContextMenu?.Items.Count==5))throw new Exception("Card menu");
+        File.WriteAllText("search-result.txt",Discover().Count.ToString());
         var game=db.Games()[0];
         var other=db.Games()[1];Play(game);Play(other);
         System.Threading.Thread.Sleep(1100);Tick();

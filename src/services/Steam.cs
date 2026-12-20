@@ -105,7 +105,7 @@ partial class Hub{
             foreach(var entry in selected.Values){
                 if(!entry.Exists(existing))db.Add(entry.Name,entry.Link,"Steam");
             }
-            dialog.Close();query="";ShowPage(0);
+            dialog.Close();selectedShelf=0;query="";ShowPage(0);
         },White,Ink);
         void Count(){
             submit.IsEnabled=selected.Count>0;

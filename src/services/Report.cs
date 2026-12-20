@@ -36,8 +36,8 @@ sealed partial class Store
         foreach(var p in players){
             var until=Suspended(p.id);
             Row(p.name,p.admin?"Администратор":"Игрок",p.locked?"Закрыт":until?.ToString("до dd.MM.yyyy HH:mm")??"Открыт",
-                Number("SELECT count(*) FROM games WHERE owner=$p0",p.id),
-                Number("SELECT count(*) FROM visits v JOIN games g ON g.id=v.game WHERE owner=$p0",p.id),p.seconds,
+                Number("SELECT count(*) FROM games WHERE owner=$p0 AND id NOT IN (SELECT game FROM trash)",p.id),
+                Number("SELECT count(*) FROM visits v JOIN games g ON g.id=v.game WHERE owner=$p0 AND g.id NOT IN (SELECT game FROM trash)",p.id),p.seconds,
                 Number("SELECT count(*) FROM awards WHERE owner=$p0",p.id));
         }
         Write("xl/worksheets/sheet1.xml",new XElement(sheet+"worksheet",new XElement(sheet+"cols",new XElement(sheet+"col",

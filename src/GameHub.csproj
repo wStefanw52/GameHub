@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <ApplicationIcon>GameHub.ico</ApplicationIcon><Version>1.1.3</Version><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF>
+    <ApplicationIcon>GameHub.ico</ApplicationIcon><Version>1.2.1</Version><UseWindowsForms>true</UseWindowsForms><UseWPF>true</UseWPF>
     <RollForward Condition="'$(SelfContained)' == 'false'">Major</RollForward>
     <Nullable>enable</Nullable>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

@@ -34,7 +34,7 @@ partial class Hub
             var main=Path.Combine(root,Path.GetFileName(root)+".exe");
             if(File.Exists(main))path=main;
         }
-        var icon=IconReader.Read(path,128);
+        var icon=IconReader.Read(path,128)??SteamMark(Steam.Id(game.Path));
         var bytes=(game.HasCover?db.Cover(game.Id):null)??Steam.Cover(Steam.Id(game.Path));
         var cover=PictureOrDefault(bytes,1080)??(db.InMemory&&game.Path==""?Art.Poster(game.Title,game.Id):null);
         var sample=icon as System.Windows.Media.Imaging.BitmapSource;
@@ -45,6 +45,20 @@ partial class Hub
         var initial=System.Globalization.StringInfo.GetNextTextElement(game.Title.Trim()).ToUpperInvariant();
         return new(icon,cover,BrandColor(sample),initial);
     }
+    static ImageSource? SteamMark(uint id){
+        if(id==0||Steam.Root=="")return null;
+        var folder=Path.Combine(Steam.Root,"appcache","librarycache",id.ToString());
+        try{
+            if(!Directory.Exists(folder))return null;
+            foreach(var file in Directory.EnumerateFiles(folder,"*.jpg")){
+                var key=Path.GetFileNameWithoutExtension(file);
+                if(key.Length!=40||!key.All(Uri.IsHexDigit)||new FileInfo(file).Length>1000000)continue;
+                var icon=PictureOrDefault(File.ReadAllBytes(file),128);
+                if(icon!=null&&icon.PixelHeight==icon.PixelWidth)return icon;
+            }
+        }catch(Exception e)when(e is IOException or UnauthorizedAccessException){}
+        return null;
+    }
     static FrameworkElement HomeMark(HomeArt artwork,double size,bool print=false){
         if(artwork.Icon!=null){
             var logo=new Image{Source=artwork.Icon,Width=size,Height=size,Stretch=Stretch.Uniform};
@@ -53,7 +67,7 @@ partial class Hub
         }
         if(!print&&artwork.Cover!=null)
             return new Border{Width=size,Height=size,CornerRadius=new CornerRadius(8),
-                Background=new ImageBrush(artwork.Cover){Stretch=Stretch.UniformToFill}};
+                Background=Paint("#B0121515"),Child=new Image{Source=artwork.Cover,Stretch=Stretch.Uniform,Margin=new Thickness(2)}};
         var initial=T(artwork.Initial,size*.61,White,true);
         initial.HorizontalAlignment=HorizontalAlignment.Center;initial.TextWrapping=TextWrapping.NoWrap;
         return new Border{Width=size,Height=size,CornerRadius=new CornerRadius(print?0:8),
@@ -69,9 +83,7 @@ partial class Hub
             art.Children.Add(new Border{CornerRadius=new CornerRadius(12),Background=new LinearGradientBrush(
                 Color.FromArgb(230,tone.R,tone.G,tone.B),Color.FromArgb(hero?(byte)65:(byte)110,tone.R,tone.G,tone.B),0)});
         }
-        // A cover is already a distinctive backdrop. Superimpose a mark only
-        // when there is an actual app icon, or neither source has artwork.
-        if(artwork.Icon!=null||artwork.Cover==null){
+        else {
             var print=HomeMark(artwork,hero?210:128,true);
             print.Opacity=hero?.22:.18;
             print.HorizontalAlignment=HorizontalAlignment.Right;print.VerticalAlignment=VerticalAlignment.Center;

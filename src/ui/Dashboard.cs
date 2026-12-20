@@ -130,12 +130,16 @@ partial class Hub
         }
         if(rank==0)body.Children.Add(T("Пока нет игрового времени",14,Quiet));
         body.Children.Add(Gap(24));
+        body.Children.Add(Split(T("Регистрации за последние 7 дней",15,Quiet),T(db.RegisteredSince(DateTime.Today.AddDays(-6)).ToString(),19,Mint,true)));
+        body.Children.Add(Gap(16));
+        int roleIndex=0;
+        var roles=Stack();body.Children.Add(roles);body.Children.Add(Gap(12));
         var search=Input();search.Width=220;
         body.Children.Add(Split(T("Поиск по имени",16,White,true),search));body.Children.Add(Gap());
         var list=Stack();body.Children.Add(list);
         void Filter(){
             list.Children.Clear();
-            foreach(var u in users.Where(u=>u.name.Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase))){
+            foreach(var u in users.Where(u=>roleIndex==0||u.admin==(roleIndex==2)).Where(u=>u.name.Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase))){
                 var until=db.Suspended(u.id);
                 bool blocked=u.locked||until!=null;
                 var actions=Row();
@@ -150,6 +154,8 @@ partial class Hub
                 var state=until?.ToString(" · до dd.MM.yyyy HH:mm")??(u.locked?" · Блокировка":"");
                 var card=Stack(Split(Stack(Line(u.name+(u.id==db.User?"  ·  Вы":""),17,White,true),
                     T((u.admin?"Администратор":"Игрок")+state+" · "+Clock(u.seconds),13,blocked?"#FFAA91":Quiet)),actions));
+                card.Children.Add(Gap(8));
+                card.Children.Add(T("Последний вход   "+db.LastLogin(u.id),13,Quiet));
                 if(!u.admin){
                     void Suspend(int hours){
                         if(Prompt("Временно закрыть вход?",u.name+"   ·   "+hours+" ч","Закрыть вход")){
@@ -168,7 +174,11 @@ partial class Hub
             }
             if(list.Children.Count==0)list.Children.Add(T("Профиль не найден",14,Quiet));
         }
-        search.TextChanged+=(_,_)=>Filter();Filter();
+        void Roles(){
+            roles.Children.Clear();
+            roles.Children.Add(Choices(["Все профили","Игроки","Администраторы"],roleIndex,i=>{roleIndex=i;Roles();Filter();}));
+        }
+        Roles();search.TextChanged+=(_,_)=>Filter();Filter();
         body.Children.Add(Gap());body.Children.Add(T("Резервные копии",18,White,true));body.Children.Add(Gap(12));
         var save=Btn("Сохранить копию",()=>{
             var f=new SaveFileDialog{Filter="База GameHub|*.sqlite",FileName=$"GameHub-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite"};
@@ -181,9 +191,25 @@ partial class Hub
             var prior=db.Restore(f.FileName);query="";LoadSettings();Auth(false);Prompt("Библиотека восстановлена","Войдите с данными из копии. Предыдущая база сохранена в файле "+prior);
         })));
         body.Children.Add(Gap(20));body.Children.Add(T("Журнал действий",19,White,true));body.Children.Add(Gap(12));
-        foreach(var entry in db.Journal()){
-            body.Children.Add(Split(Line(entry.actor+"   ·   "+entry.action+(entry.target==""?"":"   ·   "+entry.target)),T(entry.date,13,Quiet)));
-            body.Children.Add(Gap(8));
+        var journalQuery=Input();journalQuery.ToolTip="Имя, действие или дата";
+        var entries=Stack();
+        body.Children.Add(Split(T("Поиск по журналу",14,Quiet),journalQuery));body.Children.Add(Gap(12));body.Children.Add(entries);
+        var journal=db.Journal();
+        void SearchJournal(){
+            entries.Children.Clear();
+            for(int i=0;i<journal.Count;i++){
+                var entry=journal[i];int count=1;
+                if(entry.action=="Автоматический вход"){
+                    while(i+1<journal.Count&&journal[i+1].actor==entry.actor&&journal[i+1].action==entry.action&&journal[i+1].date[..10]==entry.date[..10]){
+                        count++;i++;
+                    }
+                }
+                string title=entry.actor+"   ·   "+entry.action+(entry.target==""?"":"   ·   "+entry.target)+(count>1?"   × "+count:"");
+                if(!(title+" "+entry.date).Contains(journalQuery.Text.Trim(),StringComparison.OrdinalIgnoreCase))continue;
+                entries.Children.Add(Split(Line(title),T(entry.date,13,Quiet)));entries.Children.Add(Gap(8));
+            }
+            if(entries.Children.Count==0)entries.Children.Add(T("Записей нет",14,Quiet));
         }
+        journalQuery.TextChanged+=(_,_)=>SearchJournal();SearchJournal();
     }
 }

@@ -32,7 +32,7 @@ sealed partial class Store
         using var c=Cmd(banner?"SELECT banner FROM profiles WHERE owner=$p0":"SELECT wall FROM profiles WHERE owner=$p0",User);
         return c.ExecuteScalar() as byte[];
     }
-    public long Starts(long game=0)=>Number("SELECT count(*) FROM visits v JOIN games g ON g.id=v.game WHERE g.owner=$p0 AND ($p1=0 OR g.id=$p1)",User,game);
+    public long Starts(long game=0)=>Number("SELECT count(*) FROM visits v JOIN games g ON g.id=v.game WHERE g.owner=$p0 AND g.id NOT IN (SELECT game FROM trash) AND ($p1=0 OR g.id=$p1)",User,game);
     public bool Remembered=>User!=0&&Preference("remember.id","")==User.ToString();
     public void Forget()=>Run("DELETE FROM preferences WHERE key LIKE 'remember.%'");
     public void Remember(){
@@ -56,7 +56,7 @@ sealed partial class Store
             if(!bytes.AsSpan().SequenceEqual(BitConverter.GetBytes(id)))throw new CryptographicException();
             using var c=Cmd("SELECT name FROM users WHERE id=$p0",id);
             Name=(string)c.ExecuteScalar()!;
-            Audit("Автоматический вход");return true;
+            Audit("Автоматический вход");RecordLogin();return true;
         }catch(Exception e)when(e is CryptographicException or FormatException){Logout();return false;}
     }
     public string? AutoBackup(){

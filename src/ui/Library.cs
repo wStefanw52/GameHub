@@ -27,39 +27,46 @@ partial class Hub
     int sort=2, libraryPage;
     void Library(){
         var library=db.Games();
+        bool compact=db.Preference("compact."+db.User,"0")=="1";
+        var metadata=library.ToDictionary(g=>g.Id,g=>db.Info(g.Id));
+        var installed=library.Any(g=>Steam.Id(g.Path)>0)?Steam.Scan(Steam.Root).Select(e=>e.Id).ToHashSet():new System.Collections.Generic.HashSet<uint>();
         var shelves=db.Shelves();
         if(!shelves.Any(s=>s.id==selectedShelf))selectedShelf=0;
         var members=db.Members(selectedShelf);
         var list=library.Where(g=>(page==0||g.Star)&&(selectedShelf==0||members.Contains(g.Id)));
-        var games=(sort switch{
-            0=>list.OrderBy(g=>g.Title,StringComparer.CurrentCultureIgnoreCase),
-            1=>list.OrderByDescending(g=>g.Seconds),
-            _=>list.OrderByDescending(g=>g.Last)
-        }).ToList();
+        var games=list.ToList();
         var search=Input(query);search.ToolTip="Поиск по названию или категории";
         search.Padding=new Thickness(28,0,4,0);search.Height=36;
-        var field=new Grid{Width=158};
+        var field=new Grid{MaxWidth=320,Margin=new Thickness(16,0,8,0)};
         var hint=T("Поиск игр",13,Quiet);hint.Margin=new Thickness(36,0,0,0);hint.IsHitTestVisible=false;
         var lens=Mark("search",Quiet);lens.Margin=new Thickness(12,0,0,0);lens.HorizontalAlignment=HorizontalAlignment.Left;lens.IsHitTestVisible=false;
         field.Children.Add(search);field.Children.Add(lens);field.Children.Add(hint);
         hint.Visibility=query.Length>0?Visibility.Hidden:Visibility.Visible;
         if(games.Count==0)field.Visibility=Visibility.Collapsed;
         var header=Row(T(page==0?"Библиотека":"Избранное",28,White,true),Gap(12),T(games.Count.ToString(),16,Quiet));
-        body.Children.Add(Split(header,Row(field,Gap(8),Btn("Steam",ImportSteam),Gap(8),ActionButton("add","Добавить игру",AddGame,Mint,Ink))));
-        body.Children.Add(Gap(24));
+        var heading=new DockPanel();
+        heading.Children.Add(header);
+        var actions=Row(Btn("Steam",ImportSteam),Gap(8),ActionButton("add","Добавить игру",AddGame,Mint,Ink));
+        DockPanel.SetDock(actions,Dock.Right);heading.Children.Add(actions);
+        heading.Children.Add(field);body.Children.Add(heading);
+        body.Children.Add(Gap(12));
         if(page==0){
             void Select(long id){selectedShelf=id;query="";libraryPage=0;ShowPage(0);}
             var tabs=new WrapPanel();
             void Tab(string title,long id){
                 var button=Btn(title,()=>Select(id),selectedShelf==id?Raised:Ink,selectedShelf==id?Mint:Quiet);
-                button.Margin=new Thickness(0,0,8,8);tabs.Children.Add(button);
+                button.Margin=new Thickness(0,0,8,0);button.MaxWidth=208;button.Content=Line(title,14,selectedShelf==id?Mint:Quiet,true);tabs.Children.Add(button);
             }
             Tab("Все игры",0);
             foreach(var s in shelves)Tab(s.name,s.id);
-            tabs.Children.Add(Btn("+ Коллекция",()=>EditShelf(0)));
+            tabs.Children.Add(ActionButton("add","Коллекция",()=>EditShelf(0),Ink,Quiet));
 
-            body.Children.Add(tabs);body.Children.Add(Gap(8));
+            var auto=ActionButton("search","Автопоиск",DiscoverGames,Ink,Quiet);
+            var trash=ActionButton("delete","Корзина  "+db.Games(true).Count,Recycle,Ink,Quiet);
+            body.Children.Add(Split(tabs,Row(auto,Gap(4),trash)));
+            body.Children.Add(new Border{Background=Paint(Raised),Height=1,Margin=new Thickness(0,12,0,12)});
             if(selectedShelf!=0){
+                ShelfBanner();
                 body.Children.Add(Row(Btn("Выбрать игры",()=>EditShelf(selectedShelf)),Gap(8),Btn("Удалить коллекцию",()=>{
                     if(Prompt("Удалить коллекцию?","Игры останутся в библиотеке.","Удалить")){db.DropShelf(selectedShelf);Select(0);}
                 },Ink,Quiet)));body.Children.Add(Gap(12));
@@ -69,9 +76,19 @@ partial class Hub
         if(games.Count==0){
             var empty=Stack(T(page==0?"Первая игра":"Здесь появятся любимые игры",22,"#FFFFFF",true),Gap(),
                 T(page==0?"Выберите «Steam» для импорта или «Добавить игру» для выбора EXE, LNK или URL.":"Нажмите звезду на обложке игры.",15,Quiet));
-            body.Children.Add(Box(empty));return;
+            var backdrop=new Border{Background=new ImageBrush(Art.Landscape(0,true)){Stretch=Stretch.UniformToFill},CornerRadius=new CornerRadius(12),Height=200};
+            if(page==0){empty.Children.Add(Gap(16));empty.Children.Add(Row(Btn("Выбрать файл",AddGame,Mint,Ink),Gap(8),Btn("Импорт из Steam",ImportSteam)));}
+            empty.VerticalAlignment=VerticalAlignment.Center;
+            backdrop.Child=Box(empty,"#CB0E1917",28);
+            body.Children.Add(backdrop);return;
         }
-        body.Children.Add(Choices(["По названию","По времени","Последний запуск"],sort,i=>{sort=i;libraryPage=0;ShowPage(page);}));
+        string genre="",categoryFilter="",platform="";
+        var filters=new Grid();
+        foreach(var weight in new[]{1d,1.14,1.12,1.36})
+            filters.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weight,GridUnitType.Star)});
+        var sizeButton=Btn("",()=>{},Raised);
+        sizeButton.Width=36;sizeButton.Padding=new Thickness(0);
+        body.Children.Add(Split(filters,sizeButton));
         body.Children.Add(Gap());
         var wrap=new WrapPanel{Margin=new Thickness(0,0,-16,-16)};body.Children.Add(wrap);
         const int pageSize=12;
@@ -79,18 +96,23 @@ partial class Hub
         pager.Margin=new Thickness(0,20,0,0);
         body.Children.Add(pager);
         void SizeCards(){
-            var columns=Math.Max(2,Math.Floor(wrap.ActualWidth/344));
-            foreach(var card in wrap.Children.OfType<Border>())card.Width=Math.Max(260,Math.Floor(wrap.ActualWidth/columns)-16);
+            var columns=Math.Max(2,Math.Floor(wrap.ActualWidth/(compact?232:344)));
+            foreach(var card in wrap.Children.OfType<Border>())card.Width=Math.Max(compact?216:260,Math.Floor(wrap.ActualWidth/columns)-16);
         }
         void Filter(){
             query=search.Text;
             hint.Visibility=query.Length>0?Visibility.Hidden:Visibility.Visible;
-            var matches=games.Where(g=>(g.Title+" "+g.Category).Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).ToList();
+            var matches=games.Where(g=>(genre==""||metadata[g.Id].genre==genre)&&(categoryFilter==""||g.Category==categoryFilter)&&(platform==""||Platform(g)==platform)).Where(g=>(g.Title+" "+g.Category).Contains(query.Trim(),StringComparison.OrdinalIgnoreCase)).ToList();
+            matches=(sort switch{
+                0=>matches.OrderBy(g=>g.Title,StringComparer.CurrentCultureIgnoreCase),
+                1=>matches.OrderByDescending(g=>g.Seconds),
+                _=>matches.OrderByDescending(g=>g.Last)
+            }).ToList();
             int last=Math.Max(0,(matches.Count-1)/pageSize);
             libraryPage=Math.Min(libraryPage,last);
             wrap.Children.Clear();pager.Children.Clear();counters.Clear();
             if(matches.Count==0)wrap.Children.Add(T("Ничего не найдено",15,Quiet));
-            foreach(var game in matches.Skip(libraryPage*pageSize).Take(pageSize))wrap.Children.Add(Card(game));
+            foreach(var game in matches.Skip(libraryPage*pageSize).Take(pageSize))wrap.Children.Add(Card(game,compact,metadata[game.Id],installed));
             SizeCards();
             if(last>0){
                 void Move(int by){
@@ -103,12 +125,41 @@ partial class Hub
             }
             UpdateTime();
         }
+        void Filters(){
+            filters.Children.Clear();
+            sizeButton.Content=Mark(compact?"smallgrid":"games",White);
+            sizeButton.ToolTip=compact?"Мелкие карточки":"Крупные карточки";
+            System.Windows.Automation.AutomationProperties.SetName(sizeButton,(string)sizeButton.ToolTip);
+            void Place(Button button){
+                Grid.SetColumn(button,filters.Children.Count);
+                button.Margin=new Thickness(0,0,8,0);filters.Children.Add(button);
+            }
+            void Add(string label,string current,System.Collections.Generic.IEnumerable<string> options,Action<string> change){
+                Place(Selector(current==""?label:current,options.Where(o=>o!="").Distinct().OrderBy(o=>o).Prepend(label),choice=>{
+                    change(choice==label?"":choice);libraryPage=0;Filters();Filter();
+                }));
+            }
+            Add("Все жанры",genre,games.Select(g=>metadata[g.Id].genre),x=>genre=x);
+            Add("Все платформы",platform,games.Select(Platform),x=>platform=x);
+            Add("Все категории",categoryFilter,games.Select(g=>g.Category),x=>categoryFilter=x);
+            string[] modes=["По названию","По времени","Последний запуск"];
+            var order=Selector(modes[sort],modes,value=>{
+                sort=Array.IndexOf(modes,value);libraryPage=0;Filters();Filter();
+            });
+            order.ToolTip="Сортировка · "+modes[sort];Place(order);
+        }
+        sizeButton.Click+=(_,_)=>Safe(()=>{
+            compact=!compact;
+            db.SetPreference("compact."+db.User,compact?"1":"0");
+            Filters();Filter();
+        });
+        Filters();
         wrap.SizeChanged+=(_,_)=>SizeCards();
         search.TextChanged+=(_,_)=>{libraryPage=0;Filter();};Filter();
     }
-    Border Card(Game g){
+    Border Card(Game g,bool compact,(string genre,int rating) info,System.Collections.Generic.HashSet<uint> installed){
         var overlay=new Grid();
-        var cover=new Border{Child=overlay,Height=148,CornerRadius=new CornerRadius(12,12,0,0),Background=Paint("#292C30")};
+        var cover=new Border{Child=overlay,Height=compact?104:148,CornerRadius=new CornerRadius(12,12,0,0),Background=Paint("#292C30")};
         var iconPath=Shortcuts.IconPath(g.Path);
         if(DiscordRoot(iconPath) is string root &&
            (Path.GetFileName(iconPath).Equals("Update.exe",StringComparison.OrdinalIgnoreCase)||!File.Exists(iconPath))){
@@ -140,8 +191,8 @@ partial class Hub
         }
         var remove=ActionButton("delete","",()=>{
             if(live)throw new Exception("Завершите сеанс этой игры перед удалением.");
-            if(Prompt("Убрать «"+g.Title+"»?","Карточка, история и статистика этой игры будут удалены. Файлы останутся на диске.","Убрать")){db.Remove(g.Id);ShowPage(page);}
-        },Panel,Quiet);remove.ToolTip="Убрать из библиотеки";
+            db.Trash(g.Id);ShowPage(page);Toast("Карточка перемещена в корзину");
+        },Panel,Quiet);remove.ToolTip="В корзину";
         var play=ActionButton(live?"stop":"play",live?(session!.Waiting?"Отменить":"Завершить"):"Играть",()=>Play(g),Raised,live?Mint:White,true);
         if(live&&!session!.Waiting)play.ToolTip="Закрыть приложение сразу, без сохранения";
         var edit=ActionButton("edit","",()=>{if(live)throw new Exception("Завершите сеанс этой игры перед изменением карточки.");EditGame(g);},Panel,Quiet);
@@ -149,9 +200,11 @@ partial class Hub
         var time=Digits(g.Seconds,16,live?Mint:White);
         if(live)counters[g.Id]=total=>{time.Text=Clock(total);elapsed!.Text=Clock(session!.SavedMs/1000);};
         var name=T(g.Title,18,White,true);name.TextWrapping=TextWrapping.NoWrap;name.TextTrimming=TextTrimming.CharacterEllipsis;name.ToolTip=g.Title;
-        var category=T(g.Category,13,Quiet);category.TextWrapping=TextWrapping.NoWrap;category.TextTrimming=TextTrimming.CharacterEllipsis;
+        var missing=steamId!=0?!installed.Contains(steamId):g.Path!=""&&!Shortcuts.Web(g.Path)&&(!File.Exists(g.Path)||!File.Exists(iconPath));
+        var category=T(missing?(steamId!=0?"Проверьте Steam":"Файл не найден"):(info.rating>0?"★ "+info.rating+"   ":"")+(info.genre==""?g.Category:info.genre),13,missing?"#FFB08E":Quiet);
+        if(missing)category.ToolTip="Проверьте установку или выберите новый путь через «Изменить карточку»";category.TextWrapping=TextWrapping.NoWrap;category.TextTrimming=TextTrimming.CharacterEllipsis;
         var header=new DockPanel();
-        if(icon!=null && art!=null)
+        if(!compact&&icon!=null && art!=null)
             header.Children.Add(new Image{Source=icon,Width=32,Height=32,Margin=new Thickness(0,0,12,0)});
         header.Children.Add(Split(Stack(name,category),Row(Gap(8),Stack(T("Всего",12,Quiet),Gap(4),time))));
         cover.Cursor=System.Windows.Input.Cursors.Hand;
@@ -159,6 +212,7 @@ partial class Hub
         cover.MouseLeftButtonUp+=(_,e)=>{if(!star.IsMouseOver)Safe(()=>GameDetails(g));};
         var details=Stack(header,Gap(12),Split(play,Row(Gap(8),edit,remove)));
         var b=Box(Stack(cover,Box(details,Panel,16)),Panel,0);b.Width=292;b.Margin=new Thickness(0,0,16,16);
+        CardMenu(b,g,play,star,edit,remove);
         var zoom=new ScaleTransform();
         b.RenderTransformOrigin=new Point(.5,.5);b.RenderTransform=zoom;
         void Scale(double to){

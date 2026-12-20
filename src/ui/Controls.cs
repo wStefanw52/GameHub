@@ -22,6 +22,8 @@ partial class Hub
     static FrameworkElement Mark(string key,string color,double size=18,bool solid=false){
         string path=key switch{
             "about"=>"M12 2A10 10 0 1 1 11.99 2 M12 11V17 M12 7V7.5",
+            "down"=>"M6 9L12 15 18 9",
+            "smallgrid"=>"M3 3H7V7H3Z M10 3H14V7H10Z M17 3H21V7H17Z M3 10H7V14H3Z M10 10H14V14H10Z M17 10H21V14H17Z M3 17H7V21H3Z M10 17H14V21H10Z M17 17H21V21H17Z",
             "previous"=>"M15 5L8 12 15 19",
             "next"=>"M9 5L16 12 9 19",
             "home"=>"M3 11L12 3 21 11V21H15V14H9V21H3Z",

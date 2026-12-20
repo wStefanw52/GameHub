@@ -34,6 +34,10 @@ sealed partial class Store : IDisposable
             CREATE TABLE IF NOT EXISTS hidden_visits(visit INTEGER PRIMARY KEY REFERENCES visits(id) ON DELETE CASCADE);
             CREATE INDEX IF NOT EXISTS recent ON visits(game,started DESC);
             CREATE TABLE IF NOT EXISTS profiles(owner INTEGER PRIMARY KEY REFERENCES users(id),created TEXT,nick TEXT DEFAULT '',bio TEXT DEFAULT '',away INTEGER DEFAULT 0,banner BLOB,wall BLOB,shade INTEGER DEFAULT 70);
+            CREATE TABLE IF NOT EXISTS trash(game INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS card_info(game INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,genre TEXT DEFAULT '',rating INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS shelf_art(shelf INTEGER PRIMARY KEY REFERENCES shelves(id) ON DELETE CASCADE,image BLOB);
+            CREATE TABLE IF NOT EXISTS logins(owner INTEGER PRIMARY KEY REFERENCES users(id),stamp TEXT);
             CREATE TABLE IF NOT EXISTS notes(game INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,description TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS shelves(id INTEGER PRIMARY KEY,owner INTEGER REFERENCES users(id),name TEXT NOT NULL,UNIQUE(owner,name));
             CREATE TABLE IF NOT EXISTS shelf_games(shelf INTEGER REFERENCES shelves(id) ON DELETE CASCADE,game INTEGER REFERENCES games(id) ON DELETE CASCADE,PRIMARY KEY(shelf,game));
@@ -78,12 +82,12 @@ sealed partial class Store : IDisposable
         User=r.GetInt64(0);Name=r.GetString(1);
         r.Close();
         Run("INSERT OR IGNORE INTO profiles(owner,created) VALUES($p0,$p1)",User,register?DateTime.Now.ToString("dd.MM.yyyy"):null);
-        if(log)Audit(register?"Регистрация":"Вход");
+        if(log){Audit(register?"Регистрация":"Вход");RecordLogin();}
     }
     public void Logout(){Forget();User=0;Name="";}
-    public List<Game> Games()
+    public List<Game> Games(bool archived=false)
     {
-        using var c=Cmd("SELECT id,title,path,category,star,seconds,cover IS NOT NULL,COALESCE((SELECT max(started) FROM visits WHERE game=games.id AND visits.id NOT IN (SELECT visit FROM hidden_visits)),0) FROM games WHERE owner=$p0 ORDER BY id DESC",User);
+        using var c=Cmd("SELECT id,title,path,category,star,seconds,cover IS NOT NULL,COALESCE((SELECT max(started) FROM visits WHERE game=games.id AND visits.id NOT IN (SELECT visit FROM hidden_visits)),0) FROM games WHERE owner=$p0 AND (id IN (SELECT game FROM trash))=$p1 ORDER BY id DESC",User,archived);
         using var r=c.ExecuteReader();
         var list=new List<Game>();
         while(r.Read())list.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetBoolean(4),r.GetInt64(5),r.GetBoolean(6),r.GetInt64(7)));
@@ -106,7 +110,7 @@ sealed partial class Store : IDisposable
     public List<(long id,string name,bool admin,bool locked,long seconds)> Accounts()
     {
         RequireAdmin();
-        using var c=Cmd("SELECT id,name,admin,locked,(SELECT coalesce(sum(seconds),0) FROM games WHERE owner=users.id) FROM users");
+        using var c=Cmd("SELECT id,name,admin,locked,(SELECT coalesce(sum(seconds),0) FROM games WHERE owner=users.id AND id NOT IN (SELECT game FROM trash)) FROM users");
         using var r=c.ExecuteReader();
         var list=new List<(long,string,bool,bool,long)>();
         while(r.Read())list.Add((r.GetInt64(0),r.GetString(1),r.GetBoolean(2),r.GetBoolean(3),r.GetInt64(4)));
@@ -191,13 +195,13 @@ sealed partial class Store : IDisposable
         Run("""
             INSERT OR IGNORE INTO hidden_visits(visit)
             SELECT v.id FROM visits v JOIN games g ON g.id=v.game
-            WHERE g.owner=$p0 AND v.id NOT IN (SELECT value FROM json_each($p1))
+            WHERE g.owner=$p0 AND g.id NOT IN (SELECT game FROM trash) AND v.id NOT IN (SELECT value FROM json_each($p1))
             """,User,System.Text.Json.JsonSerializer.Serialize(active));
     }
     public List<Visit> Visits(long since=0,int limit=-1,long before=long.MaxValue,bool history=false){
         using var c=Cmd("""
             SELECT v.id,g.id,g.title,v.started,v.ms FROM visits v JOIN games g ON g.id=v.game
-            WHERE g.owner=$p0 AND v.started+v.ms>=$p1 AND v.id<$p3
+            WHERE g.owner=$p0 AND g.id NOT IN (SELECT game FROM trash) AND v.started+v.ms>=$p1 AND v.id<$p3
               AND ($p4=0 OR v.id NOT IN (SELECT visit FROM hidden_visits))
             ORDER BY v.id DESC LIMIT $p2
             """,User,since,limit,before,history);
@@ -206,7 +210,7 @@ sealed partial class Store : IDisposable
         while(r.Read())rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),r.GetInt64(4)));
         return rows;
     }
-    public long GameCount(){RequireAdmin();return Number("SELECT count(*) FROM games");}
+    public long GameCount(){RequireAdmin();return Number("SELECT count(*) FROM games WHERE id NOT IN (SELECT game FROM trash)");}
     public string? Restore(string file){
         RequireAdmin();
         if(string.Equals(Path.GetFullPath(file),db.DataSource,StringComparison.OrdinalIgnoreCase))throw new Exception("Выберите отдельную копию.");
@@ -223,7 +227,7 @@ sealed partial class Store : IDisposable
            stage.Number("SELECT count(*) FROM users WHERE admin=1 AND locked=0 AND length(hash)=32 AND length(salt)=16")==0)
             throw new InvalidDataException("В копии нет доступного администратора или нарушены связи.");
         // Require the same columns, including optional tables added by migration.
-        foreach(var table in new[]{"games","users","visits","avatars","preferences","hidden_visits","profiles","journal","awards","suspensions","notes","shelves","shelf_games"}){
+        foreach(var table in new[]{"games","users","visits","avatars","preferences","hidden_visits","profiles","journal","awards","suspensions","notes","shelves","shelf_games","trash","card_info","shelf_art","logins"}){
             using var a=Cmd($"SELECT group_concat(name) FROM pragma_table_info('{table}')");
             using var b=stage.Cmd($"SELECT group_concat(name) FROM pragma_table_info('{table}')");
             if(!Equals(a.ExecuteScalar(),b.ExecuteScalar()))throw new InvalidDataException("Несовместимая версия базы.");
